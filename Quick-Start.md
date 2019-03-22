@@ -1,6 +1,90 @@
 # Asperathos's Quick Start
 
 The purpose of this guide is to demonstrate how to setup all Asperathos components.
+### How to create a Kubernetes cluster.
+
+1. The following [guide](https://kubernetes.io/docs/setup/independent/create-cluster-kubeadm/) 
+   retrieve from official Kubernetes documentation can be used to 
+   support the deployment of the cluster. The config file generate by this tutorial will be used
+   in the following steps.
+
+### How to create a docker image to consume a kubejobs workload?
+
+#### I. Creating a Python application that knows to consume the redis workload:
+
+1. The application must know how to use the redis API.
+   In Python, the application looks like this:
+   (In this example this job will just print the content of the workload in the console)
+```
+import redis
+import requests
+import os
+
+# Asperathos will give the redis host as enviroment variable named REDIS_HOST.
+# The defalt port of redis is 6379.
+r = redis.StrictRedis(host=os.environ['REDIS_HOST'],
+                      port=6379,
+                      db=0)
+
+# r.len("job") returns the length of the queue "job" in the redis.
+while r.llen("job") > 0:
+
+    # r.rpoplpush('job', 'job:processing')
+    # do dequeue in 'job' and enqueue in 'job:processing'
+    # and return the content that was moved.
+    link = r.rpoplpush('job', 'job:processing')
+
+    content = requests.get(link).text
+
+    print(content)
+
+```
+
+#### II. Creating a requirements file.
+
+1. It is required to make a requirements file with all necessary imports from the application.
+   In this example the application need the redis and requests modules.
+   The file must be like this:
+
+```
+redis
+requests
+```
+#### III. Creating a Dockerfile:
+
+1. In the same path that the application is contained create a file named Dockerfile 
+   with the following content:
+
+```
+FROM python:2.7
+COPY requirements.txt .
+COPY application.py  .
+RUN pip install -r requirements.txt
+```
+
+#### IV. Building, tagging and pushing the image.
+The image name will be 'quickstart' and the tag will be 'demo'.
+
+1. To build the image run the following command:
+   
+```
+docker build -t quickstart:demo .
+```
+
+2. To create a tag run the following command:
+   The repository variable represent a public repository 
+   as dockerhub or a private repository.
+   (If private, it's also required to specify the port)
+
+```
+docker tag quickstart:demo <repository>/quickstart:demo
+```
+
+3. To push to the repository run the following command:
+
+```
+docker push <repository>/quickstart:demo
+```
 
 ### How to deploy an Asperathos instance?
 
@@ -123,6 +207,14 @@ plugins = kubejobs
 debug = True
 retries = 5
 
+[monasca]
+monasca_endpoint = https://<monasca_url>:<monaca_port>/<version>
+username = user
+password = password
+project_name = demo
+auth_url = https://<monasca_url>:<monaca_port>/<version>/
+api_version = version
+
 [kubejobs]
 k8s_manifest = /home/user/.kube/config # Optional value with ./data/conf
 ```
@@ -208,7 +300,7 @@ token =
 [influxdb]
 name = InfluxDB
 type = influxdb
-url = https://influxdb-url
+url = https://influxdb-url # Optional value, gets the Ip of any node in the cluster if not specified
 access = proxy
 ```
 
@@ -286,9 +378,29 @@ path/to/asperathos-visualizer$ ./run.sh
 }
 ```
 
+The 'cmd' needs to contain the command that will launch the file that will consumes the workload, in this tutorial will be '"python", "application.py"'.
+The 'img-url:port' variable will be the image generated in the first tutorial of this guide.
+The 'workload-url' is a url containing a text file with a list a urls, each of those containing text charatecters.
+The 'datasource-type' will be 'influxdb' in this example.
+The 'env_vars' variable needs to contain any environment variables that the file contained in the image generated in the first tutorial of this guide will use.
+
 2.  Then, in a different terminal, run the following command to submit the job to the Manager component.
 
 ```bash
 $ cd path/to/kubejobs.json
 $ curl -H "Content-Type: application/json" --data @kubejobs-job.json http://0.0.0.0:1500/submissions
 ```
+
+### How collect the visualization URL of a specific job?
+
+1. After a job be launched with the Visualization flag setted to ‘enable’, it is possible to retrieve the visualization URL to keep track of the job progress at execution time. The following GET request to the Visualizer api can be used to retrieve this information. 
+
+```bash
+$ curl visualizer-ip:port/visualizing/id
+```
+
+Where:
+
+* **visualizer-ip**: The IP where the visualizer service are running.
+* **port**: The port where the visualizer service are answering from.
+* **id**: The ID of the job launched.
